@@ -972,7 +972,7 @@ fn takeRealInput(self: *Player) void {
                 },
                 .idle => {},
             },
-            .text => switch (self.state) {
+            .text => |t| if (!Input.typesNothing(t)) switch (self.state) {
                 .playing => {
                     e.handle(@src(), wd);
                     self.pause();
