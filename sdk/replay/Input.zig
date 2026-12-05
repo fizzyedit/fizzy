@@ -180,6 +180,16 @@ pub fn synthetic(e: *const dvui.Event) bool {
     return false;
 }
 
+/// Whether text event `t` carries no text: an IME emptying its composition, which SDL on Wayland
+/// reports whenever a text field takes focus or moves, whether or not anyone is composing. A
+/// tape treats it as no one typing.
+pub fn typesNothing(t: dvui.Event.Text) bool {
+    return switch (t.action) {
+        .value => |v| v.txt.len == 0,
+        .selection => false,
+    };
+}
+
 fn pressChord(c: chord.Chord) void {
     const cw = dvui.currentWindow();
     // `chord.Key`'s tags are spelled as `dvui.enums.Key`'s.

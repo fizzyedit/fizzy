@@ -186,7 +186,11 @@ fn takeRealInput(self: *LiveDriver) bool {
                 },
                 .release, .position => {},
             },
-            .key, .text => {
+            .text => |t| if (!Input.typesNothing(t)) {
+                self.finish(.{ .interrupted = self.seq.cursor });
+                return true;
+            },
+            .key => {
                 self.finish(.{ .interrupted = self.seq.cursor });
                 return true;
             },

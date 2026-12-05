@@ -617,6 +617,7 @@ test "demo: every bundled demo plays to the end through fizzy's stage, a seek la
     try revertKeepsAMovedFloat(&app);
     try tourOnARearrangedLayout(&app);
     try tourOnAPhone(&app);
+    try tourPlaysOnThroughAnEmptyComposition(&app);
 
     // Left loaded for `down`, which quits the way `appQuit` does.
     try app.editor.demo.play(fizzy.Entry.app_demos.entries[0].name);
@@ -946,6 +947,30 @@ fn encodedDemo(name: []const u8, demo: bool) ![]u8 {
     var owned = try s.finish();
     defer owned.deinit();
     return automation.binary.encode(gpa, owned.tape, .{});
+}
+
+/// An IME emptying a composition no one began, as SDL on Wayland reports whenever a text field
+/// takes focus or moves, is not the person typing: the tour plays on. Their text pauses it.
+fn tourPlaysOnThroughAnEmptyComposition(app: *BundledApp) !void {
+    Watchdog.enter("tourPlaysOnThroughAnEmptyComposition");
+    const editor = app.editor;
+    const p = &editor.demo.player;
+    try editor.demo.play(fizzy.Entry.app_demos.entries[0].name);
+    var frames: usize = 0;
+    while ((p.state != .playing or p.seq.now < 3000) and frames < 2_000) : (frames += 1) _ = try dvui.testing.step(headlessFrame);
+    try std.testing.expectEqual(automation.Player.State.playing, p.state);
+
+    _ = try dvui.currentWindow().addEventText(.{ .text = "", .selected = true });
+    _ = try dvui.testing.step(headlessFrame);
+    try std.testing.expectEqual(automation.Player.State.playing, p.state);
+
+    _ = try dvui.currentWindow().addEventText(.{ .text = "a" });
+    _ = try dvui.testing.step(headlessFrame);
+    try std.testing.expectEqual(automation.Player.State.paused, p.state);
+
+    p.revert();
+    try dvui.testing.settle(headlessFrame);
+    try std.testing.expect(!editor.demo.active());
 }
 
 /// The tour on a phone: the files view is the explorer sheet over the documents, which the role
