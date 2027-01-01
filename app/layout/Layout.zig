@@ -1558,10 +1558,17 @@ const ScrollWatch = struct {
 };
 
 /// A surface's draw, timed in the frame profiler under its owner (fizzy's own when it has none)
-/// and its id.
+/// and its id. Its widgets get ids of its own: a swap's capture and a warm-up draw a second surface
+/// into the same parent in one frame, and two surfaces may share the code that draws them. The
+/// scope is there on every draw, so the one going out is captured with the ids, and so the scroll
+/// and the sizes, it had on screen.
 fn surfaceDraw(s: *Surface) Region.Error!dvui.App.Result {
     const prof = core.profile.begin(if (s.owner) |o| o.id else "fizzy", s.id);
     defer prof.end();
+    // An empty rect expands to all of the parent's content; left out, it would be the surface's
+    // own rect of last frame, and a surface that measures its parent would read that.
+    const scope = dvui.virtualParent(@src(), .{ .id_extra = @truncate(std.hash.Wyhash.hash(0, s.id)), .rect = .{} });
+    defer scope.deinit();
     return s.draw(s.ctx) catch |err| if (s.owner) |o| o.failed(s.id, err) else switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => {
@@ -1571,6 +1578,48 @@ fn surfaceDraw(s: *Surface) Region.Error!dvui.App.Result {
     };
 }
 
+test "surfaces that share a draw have widget ids of their own, the same every frame" {
+    const Seen = struct { id: dvui.Id = .zero, parent: dvui.Rect.Physical = .{} };
+    const fns = struct {
+        // lint-allow(anyerror): `Surface.draw`'s own type.
+        fn shared(ctx: ?*anyopaque) anyerror!dvui.App.Result {
+            const seen: *Seen = @ptrCast(@alignCast(ctx.?));
+            seen.parent = dvui.parentGet().data().contentRectScale().r;
+            var box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 30, .h = 20 }, .gravity_x = 0.5 });
+            defer box.deinit();
+            seen.id = box.data().id;
+            return .ok;
+        }
+
+        var surfaces: [2]Surface = undefined;
+        var place: dvui.Rect.Physical = .{};
+
+        fn frame() !dvui.App.Result {
+            var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(7) });
+            defer box.deinit();
+            place = box.data().contentRectScale().r;
+            for (&surfaces) |*s| _ = try surfaceDraw(s);
+            return .ok;
+        }
+    };
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    var seen: [2]Seen = .{ .{}, .{} };
+    for (&fns.surfaces, &seen, [_][]const u8{ "test.a", "test.b" }) |*s, *at, id| {
+        s.* = .{ .id = id, .title = id, .draw = fns.shared, .ctx = at };
+    }
+
+    _ = try dvui.testing.step(fns.frame);
+    const first = seen;
+    try std.testing.expect(first[0].id != first[1].id);
+    for (0..2) |_| {
+        // The scope takes no room: a surface measures its place through it.
+        for (seen) |at| try std.testing.expectEqual(fns.place, at.parent);
+        _ = try dvui.testing.step(fns.frame);
+        for (first, seen) |was, at| try std.testing.expectEqual(was.id, at.id);
+    }
+}
+
 test "a surface's draw failure reaches a caller as Region.Error; an allocation keeps its name" {
     const fns = struct {
         // lint-allow(anyerror): `Surface.draw`'s own type.
@@ -1578,6 +1627,8 @@ test "a surface's draw failure reaches a caller as Region.Error; an allocation k
             return error.OutOfMemory;
         }
     };
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
     var s: Surface = .{ .id = "test.surface", .title = "Test", .draw = fns.starved };
     const why: []const u8 = if (surfaceDraw(&s)) |_| "ok" else |err| switch (err) {
         error.OutOfMemory => "oom",
