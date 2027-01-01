@@ -123,7 +123,7 @@ fn setShape(arena: std.mem.Allocator, f: *SavedFrame, s: SavedShape) !void {
     f.shapes = grown[0 .. n + 1];
 }
 
-/// What a profile without a layout of its own starts from: the app's (`-Dapp-layout-start`), or
+/// What a profile without a layout of its own starts from, and Reset Layout returns to: the app's (`-Dapp-layout-start`), or
 /// nothing remembered. Checked against `SavedFrame` when the app is built. Leave the window's
 /// geometry out of it: with no size, the window opens at the app's default.
 const start: SavedFrame = if (build_opts.has_app_layout_start) @import("app_layout_start") else .{};
@@ -198,9 +198,9 @@ pub fn saveRegions(dir: []const u8, shape: []const u8, regions: []const SavedReg
 }
 
 /// Read-modify-write: keeps frame geometry and the region lists, replaces the seed-tree snapshot
-/// of `shape`. Pass `null` to clear it (Reset Layout). Shapes that never call `Layout.tree` should
-/// not call this, so an existing tree on disk is left alone.
-pub fn saveTree(dir: []const u8, shape: []const u8, tree: ?core.widgets.DockLayout.Snapshot) void {
+/// of `shape`. Shapes that never call `Layout.tree` should not call this, so an existing tree on
+/// disk is left alone.
+pub fn saveTree(dir: []const u8, shape: []const u8, tree: core.widgets.DockLayout.Snapshot) void {
     const gpa = std.heap.page_allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -208,6 +208,17 @@ pub fn saveTree(dir: []const u8, shape: []const u8, tree: ?core.widgets.DockLayo
     var mine = shapeOf(f, shape) orelse SavedShape{ .key = shape };
     mine.tree = tree;
     setShape(arena.allocator(), &f, mine) catch return;
+    writeWindowFile(dir, f);
+}
+
+/// Read-modify-write: keeps frame geometry and every other shape's arrangement, puts `shape` back
+/// to what `start` gives it, which is nothing when the app names no starting layout.
+pub fn resetShape(dir: []const u8, shape: []const u8) void {
+    const gpa = std.heap.page_allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var f = loadWindowFile(gpa, arena.allocator(), dir);
+    setShape(arena.allocator(), &f, shapeOf(start, shape) orelse .{ .key = shape }) catch return;
     writeWindowFile(dir, f);
 }
 
@@ -359,4 +370,50 @@ test "a layout.zon or window.zon of the profile's own wins over the start, even 
         defer freeRegions(gpa, regions);
         try std.testing.expectEqual(@as(usize, 0), regions.len);
     }
+}
+
+test "resetting a shape returns it to the start and keeps the window and the other shapes" {
+    if (comptime !build_opts.has_app_layout_start) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const io_before = dvui.io;
+    defer dvui.io = io_before;
+    dvui.io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(dvui.io, &dir_buf)];
+
+    try tmp.dir.writeFile(dvui.io, .{ .sub_path = layout_file, .data =
+        \\.{
+        \\    .w = 800,
+        \\    .h = 600,
+        \\    .regions = .{
+        \\        .{ .name = "Sidebar", .extent = 300 },
+        \\        .{ .name = "Panel", .extent = 120, .surfaces = .{"a.view"} },
+        \\    },
+        \\    .tree = .{ .root = .{ .leaf = .{ .tabs = .{"Main"} } } },
+        \\    .shapes = .{.{ .key = "mobile", .regions = .{.{ .name = "Explorer", .extent = 400 }} }},
+        \\}
+    });
+
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    resetShape(dir, "");
+    {
+        const f = loadWindowFile(gpa, arena.allocator(), dir);
+        try std.testing.expectEqual(@as(f64, 800), f.w);
+        try std.testing.expectEqual(@as(usize, 2), f.regions.len);
+        try std.testing.expectEqual(@as(?f32, 180), f.regions[0].extent);
+        try std.testing.expectEqual(@as(?f32, 0), f.regions[1].extent);
+        try std.testing.expect(f.regions[1].surfaces == null);
+        try std.testing.expect(f.tree == null);
+        try std.testing.expectEqual(@as(?f32, 400), f.shapes[0].regions[0].extent);
+    }
+
+    // A shape the start says nothing about is left with nothing remembered.
+    resetShape(dir, "mobile");
+    const f = loadWindowFile(gpa, arena.allocator(), dir);
+    try std.testing.expectEqual(@as(usize, 1), f.shapes.len);
+    try std.testing.expectEqual(@as(usize, 0), f.shapes[0].regions.len);
+    try std.testing.expectEqual(@as(?f32, 180), f.regions[0].extent);
 }

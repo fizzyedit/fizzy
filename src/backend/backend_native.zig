@@ -157,6 +157,7 @@ pub const loadRegions = layout_file.loadRegions;
 pub const freeRegions = layout_file.freeRegions;
 pub const saveTree = layout_file.saveTree;
 pub const loadTree = layout_file.loadTree;
+pub const resetShape = layout_file.resetShape;
 const loadWindowFile = layout_file.loadWindowFile;
 const writeWindowFile = layout_file.writeWindowFile;
 

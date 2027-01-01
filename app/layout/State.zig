@@ -170,9 +170,6 @@ dock: ?core.widgets.DockLayout = null,
 shape: []const u8 = "",
 /// Loaded from `layout.zon` at startup; `ensureDock` takes it on the first `Layout.tree`.
 pending_dock: ?core.widgets.DockLayout = null,
-/// Reset Layout cleared the tree: the next save writes `tree = null` rather than keeping
-/// whatever is on disk.
-tree_cleared: bool = false,
 /// New leaf that should ease open this frame. Interned; empty when none.
 slide_open: []const u8 = "",
 /// A place's view being dragged to another place. Empty `name` when idle.
@@ -362,11 +359,6 @@ pub fn deinitDock(self: *State) void {
         d.deinit();
         self.pending_dock = null;
     }
-}
-
-pub fn clearDock(self: *State) void {
-    self.deinitDock();
-    self.tree_cleared = true;
 }
 
 /// On the tree, a leaf that has a sibling to collapse into - minted or declared, since a
@@ -892,7 +884,7 @@ pub fn resetLayout(self: *State, gpa: std.mem.Allocator) void {
     for (self.regions.items) |r| forgetWidgetSize(r.id);
     for (self.regions_building.items) |r| forgetWidgetSize(r.id);
     self.clearArrangement(gpa);
-    self.clearDock();
+    self.deinitDock();
     // The floats' places went with the assignments and splits; their windows go too.
     self.floats.clear();
 }
