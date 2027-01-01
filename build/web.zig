@@ -129,6 +129,7 @@ pub fn build(
     /// The window's icon (`app.Branding.png`); `src/Entry.zig` imports it.
     app_icon_module: *std.Build.Module,
     app_layout: ?std.Build.LazyPath,
+    app_layout_start: ?std.Build.LazyPath,
     app_plugins: []const sdk.BundledPlugin,
     web_plugin_deps: []const []const u8,
     web_plugin_dirs: []const @import("app.zig").WebPluginDir,
@@ -352,6 +353,9 @@ pub fn build(
         sdk_module_web,
         web_exe.root_module,
     );
+    if (app_layout_start) |path| {
+        web_exe.root_module.addAnonymousImport("app_layout_start", .{ .root_source_file = path });
+    }
 
     // Cache-buster: stamps a 64-char hash into the index.html / fizzy.js placeholders so
     // the browser picks up new wasm builds without manual hard-reloads. Re-implements

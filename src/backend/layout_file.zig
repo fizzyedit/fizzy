@@ -10,6 +10,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const dvui = @import("dvui");
 const core = @import("core");
+const build_opts = @import("build_opts");
 
 const is_wasm = builtin.target.cpu.arch == .wasm32;
 
@@ -121,6 +122,12 @@ fn setShape(arena: std.mem.Allocator, f: *SavedFrame, s: SavedShape) !void {
     grown[n] = s;
     f.shapes = grown[0 .. n + 1];
 }
+
+/// What a profile without a layout of its own starts from: the app's (`-Dapp-layout-start`), or
+/// nothing remembered. Checked against `SavedFrame` when the app is built. Leave the window's
+/// geometry out of it: with no size, the window opens at the app's default.
+const start: SavedFrame = if (build_opts.has_app_layout_start) @import("app_layout_start") else .{};
+
 const layout_file = "layout.zon";
 /// Geometry plus a line or two per region; far more than this is a corrupt file, not a layout.
 const max_layout_file: usize = 64 * 1024;
@@ -137,21 +144,22 @@ fn windowFilePath(buf: []u8, dir: []const u8, name: []const u8) ?[:0]const u8 {
     return std.mem.printSentinel(buf, "{s}{s}{s}", .{ dir, sep, name }, 0) catch null;
 }
 
-/// Reads every field of `window.zon`, falling back to `SavedFrame`'s own defaults for whatever
-/// is missing or unparseable (never null — simplifies every caller, which only cares about the
-/// subset of fields it owns).
-/// Reads `window.zon` into `arena` (the region list holds allocated names); `gpa` is scratch.
+/// Reads `layout.zon` into `arena` (the region list holds allocated names); `gpa` is scratch.
+/// A field the file leaves out has `SavedFrame`'s default; with no file, or one that cannot be
+/// read, the whole is `start`. Never null: each caller only cares about the fields it owns.
+/// Every reader and every read-modify-write comes through here, so the first save of anything
+/// writes `start` into the profile's own file.
 pub fn loadWindowFile(gpa: std.mem.Allocator, arena: std.mem.Allocator, dir: []const u8) SavedFrame {
     var path_buf: [1024]u8 = undefined;
-    const path = windowFilePath(&path_buf, dir, layout_file) orelse return .{};
+    const path = windowFilePath(&path_buf, dir, layout_file) orelse return start;
     const data = readCapped(gpa, path) catch blk: {
         // Fall back to the old name once, so an existing install keeps its window position.
         var legacy_buf: [1024]u8 = undefined;
-        const legacy = windowFilePath(&legacy_buf, dir, legacy_window_file) orelse return .{};
-        break :blk readCapped(gpa, legacy) catch return .{};
+        const legacy = windowFilePath(&legacy_buf, dir, legacy_window_file) orelse return start;
+        break :blk readCapped(gpa, legacy) catch return start;
     };
     defer gpa.free(data);
-    const data_z = gpa.dupeSentinel(u8, data, 0) catch return .{};
+    const data_z = gpa.dupeSentinel(u8, data, 0) catch return start;
     defer gpa.free(data_z);
     var diag: std.zon.parse.Diagnostics = undefined;
     return std.zon.parse.fromSlice(SavedFrame, .{
@@ -160,7 +168,7 @@ pub fn loadWindowFile(gpa: std.mem.Allocator, arena: std.mem.Allocator, dir: []c
         .source = data_z,
         .diagnostics = &diag,
         .ignore_unknown_fields = true,
-    }) catch .{};
+    }) catch start;
 }
 
 pub fn writeWindowFile(dir: []const u8, f: SavedFrame) void {
@@ -289,4 +297,66 @@ pub fn freeRegions(gpa: std.mem.Allocator, regions: []SavedRegion) void {
         if (r.floating) |fl| if (fl.home.len > 0) gpa.free(fl.home);
     }
     gpa.free(regions);
+}
+
+// Built with `tests/layout_start.zon` as the app's (`fizzy-layout-start-tests` in `build/app.zig`).
+test "a profile with no layout.zon starts from the app's, and its first save keeps that" {
+    if (comptime !build_opts.has_app_layout_start) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const io_before = dvui.io;
+    defer dvui.io = io_before;
+    dvui.io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // Absolute: the writer makes the folder with `createDirAbsolute`.
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(dvui.io, &dir_buf)];
+
+    {
+        const regions = loadRegions(gpa, dir, "");
+        defer freeRegions(gpa, regions);
+        try std.testing.expectEqual(@as(usize, 2), regions.len);
+        try std.testing.expectEqualStrings("Sidebar", regions[0].name);
+        try std.testing.expectEqual(@as(?f32, 180), regions[0].extent);
+        try std.testing.expectEqualStrings("Panel", regions[1].name);
+        try std.testing.expectEqual(@as(?f32, 0), regions[1].extent);
+    }
+
+    // Another shape's save comes first: the start is in the file with it.
+    saveRegions(dir, "mobile", &.{.{ .name = "Explorer", .extent = 400 }});
+    try tmp.dir.access(dvui.io, layout_file, .{});
+    const regions = loadRegions(gpa, dir, "");
+    defer freeRegions(gpa, regions);
+    try std.testing.expectEqual(@as(usize, 2), regions.len);
+    try std.testing.expectEqual(@as(?f32, 180), regions[0].extent);
+}
+
+test "a layout.zon or window.zon of the profile's own wins over the start, even with no regions" {
+    if (comptime !build_opts.has_app_layout_start) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const io_before = dvui.io;
+    defer dvui.io = io_before;
+    dvui.io = std.testing.io;
+
+    for ([_][]const u8{ layout_file, legacy_window_file }) |name| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const dir = dir_buf[0..try tmp.dir.realPath(dvui.io, &dir_buf)];
+
+        try tmp.dir.writeFile(dvui.io, .{ .sub_path = name, .data =
+            \\.{ .regions = .{ .{ .name = "Sidebar", .extent = 300 } } }
+        });
+        {
+            const regions = loadRegions(gpa, dir, "");
+            defer freeRegions(gpa, regions);
+            try std.testing.expectEqual(@as(usize, 1), regions.len);
+            try std.testing.expectEqual(@as(?f32, 300), regions[0].extent);
+        }
+
+        try tmp.dir.writeFile(dvui.io, .{ .sub_path = name, .data = ".{ .w = 800, .h = 600 }" });
+        const regions = loadRegions(gpa, dir, "");
+        defer freeRegions(gpa, regions);
+        try std.testing.expectEqual(@as(usize, 0), regions.len);
+    }
 }

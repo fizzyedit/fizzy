@@ -105,6 +105,7 @@ pub const Config = struct {
     app_repo_url_set: bool,
     app_issues_url: []const u8,
     app_layout_path: ?std.Build.LazyPath,
+    app_layout_start_path: ?std.Build.LazyPath,
     web_storage: []const u8,
     static_workbench: bool,
     static_text: bool,
@@ -527,6 +528,14 @@ pub fn readConfig(b: *std.Build, target: std.Build.ResolvedTarget, opts: Options
         "App-owned layout file (pub fn layout(?*anyopaque, *Layout))",
     );
     build_opts.addOption(bool, "has_app_layout", app_layout_path != null);
+    // The arrangement a profile starts from, a `layout.zon` as fizzy writes one: the sizes of
+    // fizzy's own shape are an app's to choose without copying the shape.
+    const app_layout_start_path = b.option(
+        std.Build.LazyPath,
+        "app-layout-start",
+        "A layout.zon to start from while the profile has none of its own",
+    );
+    build_opts.addOption(bool, "has_app_layout_start", app_layout_start_path != null);
     // The frame of fizzy's own shape an app keeps (`src/editor/Chrome.zig`); the defaults are
     // fizzy's own.
     const chrome_sidebar_edge = b.option(
@@ -631,6 +640,7 @@ pub fn readConfig(b: *std.Build, target: std.Build.ResolvedTarget, opts: Options
         .app_repo_url_set = app_repo_url_set,
         .app_issues_url = app_issues_url,
         .app_layout_path = app_layout_path,
+        .app_layout_start_path = app_layout_start_path,
         .web_storage = web_storage,
         .static_workbench = static_workbench,
         .static_text = static_text,
@@ -696,6 +706,7 @@ pub fn construct(
         assets_module,
         app_icon_module,
         cfg.app_layout_path,
+        cfg.app_layout_start_path,
         try @import("sdk.zig").pluginsFor(b, opts.app_plugins, .web),
         opts.web_plugin_deps,
         opts.web_plugin_dirs,
@@ -784,6 +795,7 @@ fn native(
     const app_repo_url = cfg.app_repo_url;
     const app_repo_url_fallback = cfg.app_repo_url_fallback;
     const app_layout_path = cfg.app_layout_path;
+    const app_layout_start_path = cfg.app_layout_start_path;
     const static_workbench = cfg.static_workbench;
     const static_text = cfg.static_text;
     const static_image = cfg.static_image;
@@ -808,6 +820,7 @@ fn native(
         velopack_enabled,
         app_name,
         app_layout_path,
+        app_layout_start_path,
         app_plugins,
         dynamic_plugins,
     );
@@ -837,6 +850,7 @@ fn native(
         pack_opts.addOption(bool, "static_image", static_image);
         pack_opts.addOption(bool, "dynamic_plugins", dynamic_plugins);
         pack_opts.addOption(bool, "has_app_layout", app_layout_path != null);
+        pack_opts.addOption(bool, "has_app_layout_start", app_layout_start_path != null);
         pack_opts.addOption(ChromeEdge, "chrome_sidebar_edge", cfg.chrome_sidebar_edge);
         pack_opts.addOption(bool, "chrome_panel", cfg.chrome_panel);
         pack_opts.addOption(bool, "chrome_menu_bar", cfg.chrome_menu_bar);
@@ -857,6 +871,7 @@ fn native(
             true,
             app_name,
             app_layout_path,
+            app_layout_start_path,
             app_plugins,
             dynamic_plugins,
         );
@@ -1574,6 +1589,30 @@ fn addTests(
         });
         test_integration_step.dependOn(&b.addRunArtifact(replay_tests).step);
         check_integration_step.dependOn(&replay_tests.step);
+    }
+    // `layout.zon` in an app that names a starting layout (`-Dapp-layout-start`), which fizzy's own
+    // build and the other tests do not.
+    {
+        const start_opts = b.addOptions();
+        start_opts.addOption(bool, "has_app_layout_start", true);
+        const start_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("src/backend/layout_file.zig"),
+        });
+        start_module.addImport("dvui", dvui_testing_dep.module("dvui_testing"));
+        start_module.addImport("core", core_module_test);
+        start_module.addImport("build_opts", start_opts.createModule());
+        start_module.addAnonymousImport("app_layout_start", .{
+            .root_source_file = b.path("tests/layout_start.zon"),
+        });
+        const start_tests = b.addTest(.{
+            .name = "fizzy-layout-start-tests",
+            .root_module = start_module,
+            .filters = test_filters,
+        });
+        test_integration_step.dependOn(&b.addRunArtifact(start_tests).step);
+        check_integration_step.dependOn(&start_tests.step);
     }
     // The native backend's health counters as SDL feeds them: its log counted, and passed on to
     // the output it had. Needs SDL, no window.
