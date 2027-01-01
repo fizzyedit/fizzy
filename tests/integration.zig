@@ -11331,6 +11331,96 @@ test "headless: the whole editor comes up, opens a file, plays the tour and goes
     // The windows first, the main one alone here: the testing backend opens no others.
     try std.testing.expect(std.mem.startsWith(u8, text, ".{\n    .{.role=\"window\",.name=\"fizzy\",.tag=\"fizzy.window:main\""));
 
+    // The Raw/Split/Preview switch floats over the panes, at the top right of the rightmost one:
+    // the panes start at the document's top whatever the mode, and a button does not move from
+    // under the click that chose it.
+    {
+        const frame = struct {
+            fn frame() !dvui.App.Result {
+                fizzy.core.anchor.want();
+                return headlessFrame();
+            }
+        }.frame;
+        var tag_arena: std.heap.ArenaAllocator = .init(gpa);
+        defer tag_arena.deinit();
+        const tags = tag_arena.allocator();
+        const raw_button = try tags.print("text.preview.raw:{s}", .{notes});
+        const split_button = try tags.print("text.preview.split:{s}", .{notes});
+        const preview_button = try tags.print("text.preview.preview:{s}", .{notes});
+        const raw_pane = try tags.print("text.editor:{s}", .{notes});
+        const preview_pane = try tags.print("text.preview:{s}", .{notes});
+
+        _ = try dvui.testing.step(frame);
+        const at = (try dvui.testing.tagGet(preview_button)).rect;
+        const corner = 40 * dvui.windowNaturalScale();
+        for ([_][]const u8{ raw_button, split_button, preview_button }) |button| {
+            try dvui.testing.moveTo(button);
+            try dvui.testing.click(.left);
+            // While the preview slides too.
+            for (0..6) |_| {
+                _ = try dvui.testing.step(frame);
+                try std.testing.expectEqual(at, (try dvui.testing.tagGet(preview_button)).rect);
+            }
+            try dvui.testing.settle(frame);
+            _ = try dvui.testing.step(frame);
+
+            const raw_only = std.mem.eql(u8, button, raw_button);
+            try std.testing.expectEqual(raw_only, dvui.tagGet(preview_pane) == null);
+            const pane = (try dvui.testing.tagGet(if (raw_only) raw_pane else preview_pane)).rect;
+            const first = (try dvui.testing.tagGet(raw_button)).rect;
+            const last = (try dvui.testing.tagGet(preview_button)).rect;
+            try std.testing.expectEqual(at, last);
+            // Inside the pane, in its top right corner.
+            try std.testing.expect(first.y > pane.y and last.y + last.h < pane.y + corner);
+            try std.testing.expect(last.x + last.w < pane.x + pane.w and last.x + last.w > pane.x + pane.w - corner);
+            if (std.mem.eql(u8, button, split_button)) {
+                try std.testing.expectEqual(pane.y, (try dvui.testing.tagGet(raw_pane)).rect.y);
+
+                // The divider beside the switch still drags.
+                const cw = dvui.currentWindow();
+                const grip: dvui.Point.Physical = .{ .x = pane.x - 5 * dvui.windowNaturalScale(), .y = pane.center().y };
+                _ = try cw.addEventMouseMotion(.{ .pt = grip });
+                _ = try cw.addEventMouseButton(.left, .press);
+                _ = try dvui.testing.step(frame);
+                _ = try cw.addEventMouseMotion(.{ .pt = .{ .x = grip.x - corner, .y = grip.y } });
+                _ = try dvui.testing.step(frame);
+                _ = try cw.addEventMouseButton(.left, .release);
+                try dvui.testing.settle(frame);
+                _ = try dvui.testing.step(frame);
+                const dragged = (try dvui.testing.tagGet(preview_pane)).rect;
+                try std.testing.expectApproxEqAbs(pane.w + corner, dragged.w, dvui.windowNaturalScale());
+            }
+        }
+
+        // Pressed between two buttons, the pointer is on the switch: the text under it does not
+        // take the focus. Pressed beside the switch, it does.
+        try dvui.testing.moveTo(raw_button);
+        try dvui.testing.click(.left);
+        try dvui.testing.settle(frame);
+        _ = try dvui.testing.step(frame);
+        const editor_id = (try dvui.testing.tagGet(raw_pane)).id;
+        const raw_rect = (try dvui.testing.tagGet(raw_button)).rect;
+        const split_rect = (try dvui.testing.tagGet(split_button)).rect;
+        const gap = raw_rect.x + raw_rect.w;
+        try std.testing.expect(split_rect.x > gap);
+        const between: dvui.Point.Physical = .{ .x = (gap + split_rect.x) / 2, .y = raw_rect.center().y };
+        for ([_]struct { dvui.Point.Physical, bool }{
+            .{ between, false },
+            .{ .{ .x = raw_rect.x - corner, .y = between.y }, true },
+        }) |press| {
+            _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = press[0] });
+            try dvui.testing.click(.left);
+            try dvui.testing.settle(frame);
+            try std.testing.expectEqual(press[1], dvui.focusedWidgetId() == editor_id);
+        }
+
+        // As it was found.
+        _ = try dvui.testing.step(frame);
+        try dvui.testing.moveTo(preview_button);
+        try dvui.testing.click(.left);
+        try dvui.testing.settle(frame);
+    }
+
     // A dialog is on screen too, though dvui shows dialogs after it has stopped capturing the
     // frame, and its buttons have names a tape clicks: About, shut from its own Close button by a
     // live tape, as an agent shuts it.

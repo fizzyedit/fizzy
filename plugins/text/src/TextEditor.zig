@@ -45,14 +45,21 @@ pub fn draw(doc: *Document, id_extra: u64, gpa: std.mem.Allocator) !bool {
         return drawEditor(doc, ext, id_extra, gpa, false);
     }
 
-    var outer = dvui.box(@src(), .{ .dir = .vertical }, .{
+    var outer = dvui.overlay(@src(), .{
         .expand = .both,
         .background = false,
         .id_extra = @intCast(id_extra + 0x0F00),
     });
     defer outer.deinit();
 
-    drawPreviewTogglePill(doc, id_extra);
+    // Over the panes, so declared before them and painted after: dvui hands an event to the first
+    // widget that matches it.
+    {
+        var front: dvui.RenderFrontToBack = undefined;
+        front.init();
+        defer front.deinit();
+        drawPreviewTogglePill(doc, id_extra);
+    }
 
     // One split for all three modes: `.raw` and `.preview` are this same divider run to an end
     // stop, so the preview slides in and out from the right like a document opening to the side
@@ -197,17 +204,15 @@ fn drawPreviewPane(
     try hook(owner.state, ext, doc.path, doc.text.items, id_extra, gpa);
 }
 
+/// Floats at the top right of the rightmost pane: the preview, or the raw text when that is alone.
 fn drawPreviewTogglePill(doc: *Document, id_extra: u64) void {
-    var pill_align = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .expand = .horizontal,
-        .margin = .{ .y = 4, .w = 4, .h = 0, .x = 0 },
-        .id_extra = @intCast(id_extra + 0x2FF0),
-    });
-    defer pill_align.deinit();
-
-    _ = dvui.spacer(@src(), .{ .expand = .horizontal, .id_extra = @intCast(id_extra + 0x2FF1) });
-
+    // Clear of the scroll bar under it, and of the divider, which rests on the right edge in
+    // `.raw`. The same in every mode, so a button does not move from under the click that chose it.
+    const right = Split.handle_size + dvui.ScrollBarWidget.defaults.min_sizeGet().w;
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .gravity_x = 1,
+        .gravity_y = 0,
+        .margin = .{ .y = 4, .w = right },
         .background = true,
         .color_fill = .{ .color = dvui.themeGet().fill.opacity(0.92) },
         .corners = core.corners.all(core.corners.card),
@@ -219,6 +224,16 @@ fn drawPreviewTogglePill(doc: *Document, id_extra: u64) void {
     drawPreviewPillButton(doc, "Raw", .raw, id_extra + 0x3001);
     drawPreviewPillButton(doc, "Split", .split, id_extra + 0x3002);
     drawPreviewPillButton(doc, "Preview", .preview, id_extra + 0x3003);
+
+    // Between the buttons too, the pointer is on the switch and not on the text under it: no caret
+    // placed, no link followed. The wheel still scrolls the pane.
+    for (dvui.events()) |*e| {
+        if (e.evt != .mouse or !dvui.eventMatchSimple(e, row.data())) continue;
+        switch (e.evt.mouse.action) {
+            .focus, .press, .position => e.handle(@src(), row.data()),
+            else => {},
+        }
+    }
 }
 
 fn drawPreviewPillButton(doc: *Document, label: []const u8, mode: Document.PreviewMode, id_extra: u64) void {
