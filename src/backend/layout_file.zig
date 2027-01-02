@@ -123,9 +123,10 @@ fn setShape(arena: std.mem.Allocator, f: *SavedFrame, s: SavedShape) !void {
     f.shapes = grown[0 .. n + 1];
 }
 
-/// What a profile without a layout of its own starts from, and Reset Layout returns to: the app's (`-Dapp-layout-start`), or
-/// nothing remembered. Checked against `SavedFrame` when the app is built. Leave the window's
-/// geometry out of it: with no size, the window opens at the app's default.
+/// What a profile without a layout of its own starts from, and Reset Layout returns to: the app's
+/// (`-Dapp-layout-start`), or nothing remembered. Checked against `SavedFrame` when the app is
+/// built. Leave the window's geometry out of it: with no size, the window opens at the app's
+/// default.
 const start: SavedFrame = if (build_opts.has_app_layout_start) @import("app_layout_start") else .{};
 
 const layout_file = "layout.zon";
