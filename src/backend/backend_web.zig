@@ -140,6 +140,7 @@ pub const loadRegions = layout_file.loadRegions;
 pub const freeRegions = layout_file.freeRegions;
 pub const saveTree = layout_file.saveTree;
 pub const loadTree = layout_file.loadTree;
+pub const resetShape = layout_file.resetShape;
 
 /// Symmetric with the native API: no AppKit pump on web.
 pub fn macosLaunchComplete() void {}

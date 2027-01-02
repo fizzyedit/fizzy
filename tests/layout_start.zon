@@ -1,0 +1,9 @@
+// An app's starting layout (`-Dapp-layout-start`): a narrow Sidebar and the Panel shut. The
+// `fizzy-layout-start-tests` binary is built with it, and `scripts/check-web-layout.sh` builds
+// the web target with it.
+.{
+    .regions = .{
+        .{ .name = "Sidebar", .extent = 180 },
+        .{ .name = "Panel", .extent = 0 },
+    },
+}

@@ -290,6 +290,9 @@ pub fn addFizzyExecutableForTarget(
     /// `Host.layout_ctx`. The file imports `dvui`, `app`, `core`, and `fizzy_sdk` — not
     /// `fizzy` / `Editor` — so the module graph does not cycle.
     app_layout: ?std.Build.LazyPath,
+    /// Consumer-owned `layout.zon` a profile without one starts from
+    /// (`src/backend/layout_file.zig`).
+    app_layout_start: ?std.Build.LazyPath,
     /// Every plugin the application links, in registration order: fizzy's own
     /// (`fizzy.plugins`, built here) and the application's, each a static module from a plugin
     /// package (`plugin_dep.module("plugin")`). Listed in the generated `bundled_plugins` module
@@ -458,6 +461,9 @@ pub fn addFizzyExecutableForTarget(
         sdk_module,
         exe.root_module,
     );
+    if (app_layout_start) |path| {
+        exe.root_module.addAnonymousImport("app_layout_start", .{ .root_source_file = path });
+    }
 
     var dylibs: std.ArrayList(Dylib) = .empty;
     const workbench_dylib: ?*std.Build.Step.Compile = if (dynamic_plugins and

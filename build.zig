@@ -248,6 +248,11 @@ pub fn framework(fizzy_dep: *std.Build.Dependency, platform: Platform) Framework
 /// b.installArtifact(fizzy_dep.artifact("myapp"));
 /// ```
 ///
+/// An app that keeps fizzy's own shape leaves `app-layout` out, and may name the sizes its first
+/// run opens with: `.@"app-layout-start" = b.path("src/layout_start.zon")`, a `layout.zon` such as
+/// `.{ .regions = .{ .{ .name = "Panel", .extent = 0 } } }`. A profile with a `layout.zon` of its
+/// own keeps that, and Reset Layout returns to the app's.
+///
 /// `linked` is everything the app links, in registration order (the order of the sidebar's
 /// views): fizzy's own (`fizzy.plugins`) and the app's, and nothing else is added. Until
 /// fizzyedit/plans#16 makes it optional the list must include `fizzy.plugins.workbench`; one

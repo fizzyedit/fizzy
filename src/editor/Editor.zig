@@ -3668,9 +3668,6 @@ pub fn useShape(editor: *Editor, shape: []const u8) void {
     if (std.mem.eql(u8, state.shape, shape)) return;
     if (state.dirty) editor.saveRegions();
     state.resetLayout(editor.app.gpa);
-    // `resetLayout` is also Reset Layout, which asks the next save to clear the file's tree. A
-    // switch only empties the state in memory; what the file holds for either shape stays.
-    state.tree_cleared = false;
     state.shape = shape;
     state.dirty = false;
     editor.loadSavedLayout();
@@ -3692,12 +3689,15 @@ pub fn chooseShape(editor: *Editor) void {
     editor.useShape(if (mobile) mobile_layout.shape_key else "");
 }
 
-/// Forget extents, assignments and runtime splits, write an empty region list,
-/// and redraw. Window geometry in `layout.zon` is left alone.
+/// Forget what the user arranged in this shape and go back to what a new profile opens with: the
+/// app's starting layout (`-Dapp-layout-start`), or the shape's own defaults. Window geometry and
+/// the other shapes' arrangements in `layout.zon` are left alone.
 pub fn resetLayout(editor: *Editor) void {
-    editor.app.layout.resetLayout(editor.app.gpa);
-    editor.saveRegions();
-    editor.app.layout.dirty = false;
+    const state = &editor.app.layout;
+    state.resetLayout(editor.app.gpa);
+    fizzy.backend.resetShape(editor.app.config_folder, state.shape);
+    state.dirty = false;
+    editor.loadSavedLayout();
     dvui.refresh(null, @src(), null);
 }
 
@@ -5229,9 +5229,6 @@ fn saveRegions(editor: *Editor) void {
         const snap = d.snapshot(gpa) catch return;
         defer snap.deinit(gpa);
         fizzy.backend.saveTree(editor.app.config_folder, editor.app.layout.shape, snap);
-    } else if (editor.app.layout.tree_cleared) {
-        fizzy.backend.saveTree(editor.app.config_folder, editor.app.layout.shape, null);
-        editor.app.layout.tree_cleared = false;
     }
 }
 
