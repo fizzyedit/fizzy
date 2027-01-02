@@ -214,7 +214,7 @@ fn drawPreviewTogglePill(doc: *Document, id_extra: u64) void {
         .gravity_y = 0,
         .margin = .{ .y = 4, .w = right },
         .background = true,
-        .color_fill = .{ .color = dvui.themeGet().fill.opacity(0.92) },
+        .color_fill = .{ .color = dvui.themeGet().fill },
         .corners = core.corners.all(core.corners.card),
         .padding = .{ .x = 4, .y = 2, .w = 4, .h = 2 },
         .id_extra = @intCast(id_extra + 0x3000),
